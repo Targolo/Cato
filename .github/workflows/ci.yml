@@ -20,20 +20,22 @@ jobs:
       - id: filter
         uses: dorny/paths-filter@v4
         with:
-          # The Makefile and this workflow drive every service's build, so a
-          # change to them counts as a change to every service.
+          # The Makefile and this workflow drive every service's build, and the
+          # integration tests cover both services, so a change to any of them
+          # counts as a change to every service.
           filters: |
             epoch:
               - services/epoch-service/**
               - Makefile
               - .github/workflows/ci.yml
+              - tests/integration/**
             now:
               - services/now-time-service/**
               - Makefile
               - .github/workflows/ci.yml
+              - tests/integration/**
 
   # One job per affected service: verify formatting, run tests, build the image.
-  # On main, also push the image to a simulated registry.
   service:
     needs: changes
     if: needs.changes.outputs.services != '[]'
@@ -51,8 +53,31 @@ jobs:
       - name: Format check, tests, image build
         run: make ci-${{ matrix.service }}
 
-      - name: Publish image to the simulated registry
-        if: github.event_name == 'push'
+  # Both services together: start them with Docker Compose and check that
+  # now-time-service gets its epoch from epoch-service.
+  integration:
+    needs: [changes, service]
+    if: needs.changes.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # setup-uv publishes no major-version tag (v10) since v8: pinned to the v10.4.2 commit.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Format check and integration tests
+        run: make fmt-check-it it
+
+  # main only, and only once unit and integration tests passed: tag the images
+  # of the affected services and push them to a simulated registry.
+  publish:
+    needs: [changes, integration]
+    if: github.event_name == 'push' && needs.changes.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: ${{ fromJSON(needs.changes.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build, tag and push to the simulated registry
         run: |
           make publish-${{ matrix.service }}
           echo "### Published (simulated)" >> "$GITHUB_STEP_SUMMARY"

@@ -3,6 +3,10 @@
 
 EPOCH_DIR := services/epoch-service
 NOW_DIR   := services/now-time-service
+IT_DIR    := tests/integration
+
+# The integration tests reuse the Python tools (pytest, ruff) pinned by epoch-service.
+UV_TOOLS := uv run --project $(EPOCH_DIR)
 
 # Java tooling runs in a container, so the host needs no JDK. The named volume
 # caches Gradle dependencies between runs.
@@ -15,7 +19,8 @@ TAG      ?= sha-$(shell git rev-parse --short HEAD)
 
 .PHONY: help up down logs test test-epoch test-now fmt fmt-epoch fmt-now \
 	fmt-check fmt-check-epoch fmt-check-now build build-epoch build-now \
-	registry publish publish-epoch publish-now ci-epoch ci-now
+	registry publish publish-epoch publish-now ci-epoch ci-now \
+	fmt-it fmt-check-it it
 
 help:
 	@echo "Local environment"
@@ -26,6 +31,8 @@ help:
 	@echo "  test                Unit tests"
 	@echo "  build               Build Docker images, tagged $(REGISTRY)/<service>:$(TAG) and :latest"
 	@echo "  publish             Push images to the local registry at $(REGISTRY)"
+	@echo "Integration"
+	@echo "  it                  Start both services, run the integration tests, stop the services"
 	@echo "CI"
 	@echo "  ci-epoch / ci-now   What CI runs for one service: fmt-check, test, build"
 
@@ -43,17 +50,21 @@ logs:
 
 # --- Formatting --------------------------------------------------------------
 
-fmt: fmt-epoch fmt-now
+fmt: fmt-epoch fmt-now fmt-it
 fmt-epoch:
 	cd $(EPOCH_DIR) && uv run ruff format
 fmt-now:
 	$(GRADLE) spotlessApply
+fmt-it:
+	$(UV_TOOLS) ruff format $(IT_DIR)
 
-fmt-check: fmt-check-epoch fmt-check-now
+fmt-check: fmt-check-epoch fmt-check-now fmt-check-it
 fmt-check-epoch:
 	cd $(EPOCH_DIR) && uv run ruff format --check
 fmt-check-now:
 	$(GRADLE) spotlessCheck
+fmt-check-it:
+	$(UV_TOOLS) ruff format --check $(IT_DIR)
 
 # --- Tests -------------------------------------------------------------------
 
@@ -62,6 +73,12 @@ test-epoch:
 	cd $(EPOCH_DIR) && uv run pytest -q
 test-now:
 	$(GRADLE) test
+
+# Always stops the services, even when the tests fail; prints their logs on failure.
+it:
+	@$(MAKE) up && $(UV_TOOLS) pytest -q $(IT_DIR); status=$$?; \
+	if [ $$status -ne 0 ]; then docker compose logs; fi; \
+	$(MAKE) down; exit $$status
 
 # --- Images ------------------------------------------------------------------
 

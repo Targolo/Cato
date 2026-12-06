@@ -39,6 +39,8 @@ services/
     src/                  Application code and unit tests
     Dockerfile            Multi-stage: Gradle build, then JRE runtime
     README.md             The service's original documentation
+tests/
+  integration/            Integration tests: both services running together
 ```
 
 now-time-service was imported as-is from
@@ -127,7 +129,23 @@ make test-now     # now-time-service only (Gradle, in a container)
 
 make fmt-check    # verify formatting (ruff for Python, Spotless for Java)
 make fmt          # apply formatting
+
+make it           # integration tests: starts both services, runs the tests, stops the services
 ```
+
+### Integration tests
+
+`tests/integration/` runs against the real containers started by `make up`:
+
+- **`GET /now` on now-time-service returns the current epoch.** now-time-service does not
+  compute the epoch itself, so a value within a few seconds of the test's own clock proves
+  that the call to epoch-service went through and returned the right result.
+- **epoch-service's container answers the assignment's example** (`2026-06-15T10:00:00Z` ->
+  `1781517600`), which checks the image itself, not only the code.
+
+`make it` always stops the services afterwards, and prints their logs when a test fails.
+The tests use only the Python standard library; the URLs can be overridden with
+`NOW_TIME_SERVICE_URL` and `EPOCH_SERVICE_URL`.
 
 ## CI pipeline
 
@@ -136,14 +154,23 @@ make fmt          # apply formatting
 | Trigger | For each affected service |
 | --- | --- |
 | Every pull request | Verify formatting, run unit tests, build the Docker image |
-| Every push to `main` | The same, then tag the image and push it to a simulated registry |
+| Every push to `main` | The same, then, once the integration tests pass, tag the image and push it to a simulated registry |
 
 1. **`changes` job** - [dorny/paths-filter](https://github.com/dorny/paths-filter) lists the
    affected services: a service is affected when a file under `services/<service>/` changed,
    or the `Makefile` or the workflow itself (they drive every build).
 2. **`service` job** - a matrix with one run per affected service, in parallel. It runs
-   `make ci-epoch` or `make ci-now` (format check, tests, image build). On `main` it then runs
-   `make publish-<service>`.
+   `make ci-epoch` or `make ci-now` (format check, tests, image build).
+3. **`integration` job** - after the `service` jobs succeed: `make fmt-check-it it`, i.e. both
+   services in Docker Compose plus the integration tests.
+4. **`publish` job** - `main` only, after the integration job succeeds: a matrix again, one
+   `make publish-<service>` per affected service. Nothing is published unless every test passed.
+
+```
+changes -> service (epoch, now) -> integration -> publish (epoch, now)   [publish: main only]
+```
+
+The integration tests count as a change to both services, since they exercise both.
 
 **Image tags.** Each image gets two tags: `sha-<short commit>` (immutable, traces the image
 to its commit) and `latest` (moving pointer to the newest build of `main`).
@@ -160,6 +187,7 @@ targets, so every CI step can be run locally with the same command:
 
 ```bash
 make ci-epoch ci-now    # what the pull request pipeline runs
+make fmt-check-it it    # the integration job
 make publish            # what main adds: tag and push to the local registry
 curl http://localhost:5050/v2/_catalog    # list what was pushed
 ```
@@ -177,6 +205,12 @@ curl http://localhost:5050/v2/_catalog    # list what was pushed
 - **Affected services via path filters**, run as a matrix: an unaffected service is skipped
   entirely, and affected ones run in parallel.
 - **Registry on port 5050**, because macOS uses port 5000 for AirPlay Receiver.
+- **The integration test checks the value, not just the shape.** Asserting only
+  `now is <number>` would also pass against a mock; comparing with the current time proves
+  the real epoch-service answered.
+- **Publishing is gated on every test, integration included**, so it is its own job at the
+  end of the pipeline. Each job runs on a fresh runner, so `publish` rebuilds the image from
+  the same commit rather than passing it between jobs: simpler, at the cost of a rebuild.
 - **Epoch service in Python with FastAPI.** Small, readable, and comes with a test client.
   The request body is parsed by hand rather than by a Pydantic model so that every failure
   gets an explicit status code and message (FastAPI's default is a generic 422).
