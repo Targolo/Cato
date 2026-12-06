@@ -1,0 +1,9 @@
+# epoch-service configuration.
+# Every value can be overridden by an environment variable (shown next to it),
+# and EPOCH_SERVICE_CONFIG can point to another file.
+server:
+  host: 0.0.0.0        # EPOCH_SERVICE_HOST
+  port: 8081           # EPOCH_SERVICE_PORT
+endpoints:
+  epoch: /epoch        # EPOCH_SERVICE_EPOCH_PATH
+  health: /health      # EPOCH_SERVICE_HEALTH_PATH
