@@ -159,6 +159,8 @@ _TODO_
 - **Multi-stage image for now-time-service.** The JDK and Gradle stay in the build stage; the
   final image contains only the JRE and the jar.
 - **Both images run as a non-root user** (`nobody`).
+- **Ports are published on `127.0.0.1` only.** Both services are reachable from this machine
+  (handy to call epoch-service directly), not from the rest of the network.
 - **No Gradle wrapper.** Every Gradle command runs in the `gradle:8.14-jdk21` image, which
   pins the Gradle and Java versions, so a wrapper would add files without adding anything.
 - **now-time-service code is unchanged** (apart from formatting). It logs a deprecation
