@@ -18,6 +18,7 @@ Docker images used:
 | Image | Used for |
 | --- | --- |
 | `python:3.13-slim` | epoch-service runtime |
+| `ghcr.io/astral-sh/uv:0.13` | Provides the `uv` binary in the epoch-service image |
 | `gradle:8.14-jdk21` | now-time-service build, tests and formatting |
 | `eclipse-temurin:21-jre` | now-time-service runtime |
 | `registry:2` | Local registry used to simulate image publishing in CI |
@@ -25,12 +26,24 @@ Docker images used:
 ## Repository structure
 
 ```
+Makefile                  Single entry point: `make help`
+compose.yaml              Local integration environment (both services)
 services/
   epoch-service/          Service A - Python (FastAPI): POST /epoch
     config.yaml           Default configuration (host, port, endpoint paths)
     epoch_service/        Application code (config.py, app.py, __main__.py)
     tests/                Unit tests (pytest)
+    Dockerfile
+  now-time-service/       Service B - Java 21 / Spring Boot: GET /now
+    src/                  Application code and unit tests
+    Dockerfile            Multi-stage: Gradle build, then JRE runtime
+    README.md             The service's original documentation
 ```
+
+now-time-service was imported as-is from
+[roniadmon/Cato-Networks-Devops-Apps-Home-Assignment](https://github.com/roniadmon/Cato-Networks-Devops-Apps-Home-Assignment)
+at commit `ee62f41`. Its own scripts (`scripts/run-local.sh`, the mock epoch server) are kept
+but are not needed in this repository: Docker Compose runs it against the real epoch service.
 
 ## Epoch service (service A)
 
@@ -72,7 +85,27 @@ environment variable:
 
 ## Running the services
 
-### Epoch service, locally
+### Both services together (recommended)
+
+```bash
+make up      # builds both images, starts them, waits until both are healthy
+curl http://localhost:8080/now
+# {"message":"now is 1796553114"}
+make down    # stops and removes the containers
+```
+
+The first `make up` takes a few minutes (Gradle downloads its dependencies); later runs reuse
+the Docker build cache.
+
+| Service | URL from the host | URL inside the Compose network |
+| --- | --- | --- |
+| epoch-service | `http://localhost:8081` | `http://epoch-service:8081` |
+| now-time-service | `http://localhost:8080` | `http://now-time-service:8080` |
+
+now-time-service finds epoch-service through `EPOCH_BASEURL=http://epoch-service:8081`, set in
+`compose.yaml`. `make logs` follows the logs of both.
+
+### Epoch service alone, without Docker
 
 ```bash
 cd services/epoch-service
@@ -87,9 +120,9 @@ curl -X POST http://localhost:8081/epoch \
 ## Running the tests
 
 ```bash
-cd services/epoch-service
-uv run pytest               # unit tests
-uv run ruff format --check  # formatting
+make test         # unit tests of both services
+make test-epoch   # epoch-service only (pytest, via uv)
+make test-now     # now-time-service only (Gradle, in a container)
 ```
 
 ## Running the CI pipeline locally
@@ -116,5 +149,19 @@ _TODO_
 - **The epoch is rounded down to the second**, also for dates before 1970.
 - **Default port 8081**, the port now-time-service expects for the epoch service.
 - **`GET /health`** endpoint, used by container health checks.
+- **Docker Compose for the local environment.** One command, nothing to install beyond
+  Docker, and Compose's built-in DNS gives service-to-service communication out of the box.
+  Kubernetes (kind, minikube) would add setup for no gain at this scale.
+- **Health checks drive startup order.** now-time-service starts only once epoch-service
+  answers `/health`; it is itself healthy only when `GET /now` succeeds, which proves the
+  call to epoch-service works. `make up` uses `docker compose up --wait`, so it returns only
+  when both services are ready.
+- **Multi-stage image for now-time-service.** The JDK and Gradle stay in the build stage; the
+  final image contains only the JRE and the jar.
+- **Both images run as a non-root user** (`nobody`).
+- **No Gradle wrapper.** Every Gradle command runs in the `gradle:8.14-jdk21` image, which
+  pins the Gradle and Java versions, so a wrapper would add files without adding anything.
+- **now-time-service code is unchanged** (apart from formatting). It logs a deprecation
+  warning (`setOutputStreaming`) at build time; I left it, as it belongs to the imported code.
 
 _More to come._
