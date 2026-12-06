@@ -1,0 +1,31 @@
+# Local integration environment: both services on one network.
+# Containers reach each other by service name (Docker's built-in DNS).
+# Ports are published on 127.0.0.1 only: reachable from this machine, not from the network.
+services:
+  epoch-service:
+    build: services/epoch-service
+    image: epoch-service:local
+    ports:
+      - "127.0.0.1:8081:8081"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8081/health')"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  now-time-service:
+    build: services/now-time-service
+    image: now-time-service:local
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      EPOCH_BASEURL: http://epoch-service:8081
+    depends_on:
+      epoch-service:
+        condition: service_healthy
+    healthcheck:
+      # GET /now succeeds only if the call to epoch-service works too.
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/now"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
