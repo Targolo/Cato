@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read # dorny/paths-filter lists the files changed by a PR
+
+jobs:
+  # Which services did this change touch? Outputs e.g. ["epoch", "now"].
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.filter.outputs.changes }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: filter
+        uses: dorny/paths-filter@v4
+        with:
+          # The Makefile and this workflow drive every service's build, so a
+          # change to them counts as a change to every service.
+          filters: |
+            epoch:
+              - services/epoch-service/**
+              - Makefile
+              - .github/workflows/ci.yml
+            now:
+              - services/now-time-service/**
+              - Makefile
+              - .github/workflows/ci.yml
+
+  # One job per affected service: verify formatting, run tests, build the image.
+  # On main, also push the image to a simulated registry.
+  service:
+    needs: changes
+    if: needs.changes.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.changes.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        if: matrix.service == 'epoch'
+
+      - name: Format check, tests, image build
+        run: make ci-${{ matrix.service }}
+
+      - name: Publish image to the simulated registry
+        if: github.event_name == 'push'
+        run: |
+          make publish-${{ matrix.service }}
+          echo "### Published (simulated)" >> "$GITHUB_STEP_SUMMARY"
+          docker images --filter "reference=localhost:5050/*" --format "- \`{{.Repository}}:{{.Tag}}\`" >> "$GITHUB_STEP_SUMMARY"

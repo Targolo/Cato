@@ -26,6 +26,7 @@ Docker images used:
 ## Repository structure
 
 ```
+.github/workflows/ci.yml  CI pipeline (GitHub Actions)
 Makefile                  Single entry point: `make help`
 compose.yaml              Local integration environment (both services)
 services/
@@ -123,11 +124,45 @@ curl -X POST http://localhost:8081/epoch \
 make test         # unit tests of both services
 make test-epoch   # epoch-service only (pytest, via uv)
 make test-now     # now-time-service only (Gradle, in a container)
+
+make fmt-check    # verify formatting (ruff for Python, Spotless for Java)
+make fmt          # apply formatting
 ```
+
+## CI pipeline
+
+`.github/workflows/ci.yml`, on GitHub Actions:
+
+| Trigger | For each affected service |
+| --- | --- |
+| Every pull request | Verify formatting, run unit tests, build the Docker image |
+| Every push to `main` | The same, then tag the image and push it to a simulated registry |
+
+1. **`changes` job** - [dorny/paths-filter](https://github.com/dorny/paths-filter) lists the
+   affected services: a service is affected when a file under `services/<service>/` changed,
+   or the `Makefile` or the workflow itself (they drive every build).
+2. **`service` job** - a matrix with one run per affected service, in parallel. It runs
+   `make ci-epoch` or `make ci-now` (format check, tests, image build). On `main` it then runs
+   `make publish-<service>`.
+
+**Image tags.** Each image gets two tags: `sha-<short commit>` (immutable, traces the image
+to its commit) and `latest` (moving pointer to the newest build of `main`).
+
+**Simulated publishing.** `make publish-*` starts Docker's open-source registry (`registry:2`)
+in a container on `localhost:5050` and pushes both tags to it: a real `docker push`, to a
+throwaway registry. The job summary lists the pushed images. Publishing to a real registry
+(GHCR, ECR, Docker Hub) would only need a login step and a different `REGISTRY` value.
 
 ## Running the CI pipeline locally
 
-_TODO_
+Not required by the assignment, so there is no `act` setup. The workflow only calls `make`
+targets, so every CI step can be run locally with the same command:
+
+```bash
+make ci-epoch ci-now    # what the pull request pipeline runs
+make publish            # what main adds: tag and push to the local registry
+curl http://localhost:5050/v2/_catalog    # list what was pushed
+```
 
 ## Design decisions
 
@@ -137,7 +172,11 @@ _TODO_
     google-java-format 2.0.0, run as `gradle spotlessCheck`. Spotless lives in the Gradle build
     so the same check runs locally and in CI. The imported code was reformatted once, in a
     separate commit, so the diff against the original repository stays readable.
-
+- **The CI calls `make` targets, never raw commands.** One definition of each step, so what
+  passes locally passes in CI.
+- **Affected services via path filters**, run as a matrix: an unaffected service is skipped
+  entirely, and affected ones run in parallel.
+- **Registry on port 5050**, because macOS uses port 5000 for AirPlay Receiver.
 - **Epoch service in Python with FastAPI.** Small, readable, and comes with a test client.
   The request body is parsed by hand rather than by a Pydantic model so that every failure
   gets an explicit status code and message (FastAPI's default is a generic 422).
